@@ -1,0 +1,777 @@
+/* ==========================================================================
+   CATPPUCCIN MOCHA PALETTE & ROOT VARIABLES
+   ========================================================================== */
+@import 'yasb_colors.css';
+
+:root {
+  --mauve: #cba6f7;
+  --red: #f38ba8;
+  --peach: #fab387;
+  --yellow: #f9e2af;
+  --teal: #94e2d5;
+  --blue: #89b4fa;
+  --lavender: #b4befe;
+  --text: #cdd6f4;
+  --subtext1: #bac2de;
+  --subtext0: #a6adc8;
+  --overlay2: #9399b2;
+  --overlay1: #7f849c;
+  --overlay0: #6c7086;
+  --surface2: #585b70;
+  --surface1: #45475a;
+  --surface0: #313244;
+  --base: rgb(30, 30, 46);
+  --crust: rgba(17, 17, 27, 0.3);
+}
+
+/* ==========================================================================
+   GLOBAL RESETS & BAR CONTAINER
+   ========================================================================== */
+* {
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  font-family:
+    'JetBrainsMono NFP', 'JetBrainsMono Nerd Font Propo',
+    'CaskaydiaCove Nerd Font Propo';
+  color: var(--text);
+}
+
+.yasb-bar {
+  margin: 0;
+  padding: 0;
+  background-color: var(--crust);
+}
+
+/* Generic Widget Defaults */
+.widget {
+  margin: 0;
+  padding: 0 3px;
+}
+
+.widget .label {
+  padding: 0 2px;
+}
+
+.icon {
+  font-size: 11px;
+  padding-right: 4px;
+}
+
+.grouped-widgets .container {
+  margin: 4px 0;
+  border-radius: 12px;
+  border: 1px solid var(--surface1);
+  background-color: var(--base);
+}
+
+/* ==========================================================================
+   WORKSPACE WIDGETS (GlazeWM & Komorebi)
+   ========================================================================== */
+/* Common Offline Status */
+.komorebi-workspaces .offline-status,
+.glazewm-workspaces .offline-status {
+  padding: 0 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--surface2);
+}
+
+/* GlazeWM Workspaces */
+.glazewm-workspaces {
+  margin: 0;
+}
+
+.glazewm-workspaces .ws-btn {
+  margin: 0 1px;
+  padding: 0;
+
+  min-width: 12px;
+  max-width: 12px;
+  min-height: 12px;
+  max-height: 12px;
+
+  border-radius: 6px;
+  border: 2px solid transparent; /* Reserve border space to prevent jitter */
+
+  font-size: 10px;
+  font-weight: bold;
+}
+
+.glazewm-workspaces .ws-btn.active_empty,
+.glazewm-workspaces .ws-btn.focused_empty {
+  background-color: transparent;
+  border-color: var(--teal);
+  color: var(--teal);
+}
+
+.glazewm-workspaces .ws-btn.active_populated,
+.glazewm-workspaces .ws-btn.focused_populated {
+  background-color: var(--teal);
+  border-color: var(--teal);
+  color: var(--base);
+}
+
+.glazewm-workspaces .ws-btn.populated {
+  background-color: var(--blue);
+  border-color: var(--blue);
+  color: var(--base);
+}
+
+.glazewm-workspaces .ws-btn.empty {
+  background-color: transparent;
+  border-color: var(--lavender);
+  color: var(--lavender);
+  opacity: 0.5;
+}
+
+.glazewm-workspaces .ws-btn:hover {
+  background-color: var(--peach);
+  border-color: var(--peach);
+  color: var(--base);
+  opacity: 1;
+}
+
+/* GlazeWM Tiling Direction */
+.glazewm-tiling-direction {
+  margin: 0;
+  padding: 0;
+  background-color: transparent;
+}
+
+.glazewm-tiling-direction .btn {
+  width: 14px;
+  padding: 0 4px;
+  font-size: 18px;
+  border: none;
+  color: var(--text);
+}
+
+.glazewm-tiling-direction .btn:hover {
+  background-color: var(--surface1);
+}
+
+/* GlazeWM Binding Mode */
+.glazewm-binding-mode {
+  margin: 2px 3px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--surface1);
+  background-color: var(--surface0);
+}
+
+.glazewm-binding-mode .icon {
+  font-size: 12px;
+  color: var(--peach);
+}
+
+.glazewm-binding-mode .label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--peach);
+}
+
+/* Mode-Specific Color Overrides (Optional) */
+.glazewm-binding-mode.resize .icon,
+.glazewm-binding-mode.resize .label {
+  color: var(--yellow);
+}
+
+.glazewm-binding-mode.pause .icon,
+.glazewm-binding-mode.pause .label {
+  color: var(--red);
+}
+
+/* Komorebi Workspaces */
+.komorebi-workspaces .ws-btn {
+  margin: 0 1px;
+  padding: 0;
+  font-size: 14px;
+  border: none;
+  background-color: transparent;
+  color: var(--surface2);
+}
+
+.komorebi-workspaces .ws-btn:hover {
+  color: var(--overlay2);
+}
+
+.komorebi-workspaces .ws-btn.populated,
+.komorebi-workspaces .ws-btn.active {
+  color: var(--text);
+}
+
+/* ==========================================================================
+   SYSTEM MONITORING (CPU, Memory, Uptime)
+   ========================================================================== */
+.cpu-widget .icon {
+  color: var(--peach);
+}
+
+.memory-widget .label,
+.cpu-widget .label {
+  padding-right: 8px;
+}
+
+.uptime {
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--surface2);
+}
+
+/* ==========================================================================
+   CLOCK & CALENDAR
+   ========================================================================== */
+.clock-widget .label {
+  color: var(--teal);
+}
+
+.calendar {
+  background-color: var(--crust);
+}
+
+.calendar .calendar-table,
+.calendar .calendar-table::item {
+  margin: 0;
+  padding: 0;
+  font-family: 'Segoe UI';
+  border: none;
+  outline: none;
+  background-color: rgba(17, 17, 27, 0);
+  color: rgba(162, 177, 196, 0.85);
+}
+
+.calendar .calendar-table::item:selected {
+  border-radius: 12px;
+  background-color: #007acc;
+  color: rgb(255, 255, 255);
+}
+
+.calendar .day-label {
+  margin-top: 20px;
+}
+
+.calendar .day-label,
+.calendar .month-label,
+.calendar .date-label,
+.calendar .week-label,
+.calendar .holiday-label {
+  min-width: 180px;
+  max-width: 180px;
+  font-family: 'Segoe UI';
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.calendar .month-label {
+  font-weight: normal;
+}
+
+.calendar .week-label,
+.calendar .holiday-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(162, 177, 196, 0.85);
+}
+
+.calendar .holiday-label {
+  font-weight: 700;
+  color: var(--red);
+}
+
+.calendar .date-label {
+  margin-top: -20px;
+  margin-bottom: -10px;
+  font-size: 88px;
+  font-weight: 900;
+  color: rgb(255, 255, 255);
+}
+
+/* ==========================================================================
+   AUDIO & VOLUME WIDGET
+   ========================================================================== */
+.volume-widget .icon {
+  font-size: 12px;
+  color: var(--teal);
+}
+
+.audio-menu {
+  background-color: var(--crust);
+}
+
+/* ==========================================================================
+   LANGUAGE WIDGET & MENU
+   ========================================================================== */
+.language-widget .icon {
+  color: var(--teal);
+}
+
+.language-menu {
+  min-width: 300px;
+  background-color: var(--crust);
+}
+
+.language-menu .header {
+  margin-bottom: 2px;
+  padding: 12px;
+  font-family: 'Segoe UI';
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.language-menu .footer {
+  margin-top: 2px;
+  padding: 12px;
+  font-family: 'Segoe UI';
+  font-size: 12px;
+  font-weight: 600;
+  color: #9399b2;
+}
+
+.language-menu .footer:hover,
+.language-menu .language-item:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.language-menu .language-item {
+  margin: 2px 4px;
+  padding: 6px 12px;
+}
+
+.language-menu .language-item.active,
+.language-menu .language-item.active:hover {
+  border-radius: 4px;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.language-menu .language-item .code {
+  min-width: 40px;
+  font-size: 14px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.language-menu .language-item .icon {
+  margin-right: 8px;
+  font-size: 16px;
+  color: #fff;
+}
+
+.language-menu .language-item .name {
+  font-family: 'Segoe UI';
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.language-menu .language-item .layout {
+  font-family: 'Segoe UI';
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   SYSTEM TRAY
+   ========================================================================== */
+.systray {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.systray .button {
+  padding: 2px;
+  border-radius: 4px;
+  background-color: transparent;
+}
+
+.systray .button:hover,
+.systray .unpinned-visibility-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.systray .unpinned-visibility-btn {
+  width: 16px;
+  height: 20px;
+  font-size: 14px;
+  border: none;
+  background-color: transparent;
+}
+
+.systray .unpinned-visibility-btn:hover {
+  border-radius: 4px;
+}
+
+/* ==========================================================================
+   HOME WIDGET & MENU
+   ========================================================================== */
+.home-widget {
+  padding-right: 0;
+}
+
+.home-widget .icon {
+  font-size: 17px;
+  color: var(--lavender);
+}
+
+.home-widget .icon:hover {
+  color: var(--text);
+}
+
+.home-menu {
+  border-radius: 8px;
+  background-color: var(--crust);
+}
+
+.home-menu .menu-item {
+  padding: 8px 48px 9px 16px;
+  font-family: 'Segoe UI';
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.home-menu .menu-item:hover {
+  background-color: rgba(128, 130, 158, 0.15);
+  color: #fff;
+}
+
+.home-menu .separator {
+  max-height: 1px;
+  background-color: rgba(128, 130, 158, 0.3);
+}
+
+/* ==========================================================================
+   NOTIFICATION WIDGET
+   ========================================================================== */
+.notification-widget .icon.new-notification {
+  color: var(--blue);
+}
+
+/* ==========================================================================
+   MEDIA PLAYER MENU
+   ========================================================================== */
+.media-menu {
+  min-width: 360px;
+  max-width: 360px;
+  background-color: var(--crust);
+}
+
+.media-menu .title,
+.media-menu .artist,
+.media-menu .source {
+  margin-left: 10px;
+  font-family: 'Segoe UI';
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.media-menu .artist {
+  margin-top: 0;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: #6c7086;
+}
+
+.media-menu .source {
+  padding: 2px 4px;
+  font-size: 11px;
+  font-weight: normal;
+  border-radius: 3px;
+  background-color: #bac2de;
+  color: #000;
+}
+
+/* Media Source Accent Colors */
+.media-menu .source.firefox {
+  background-color: #ff583b;
+  color: #ffffff;
+}
+
+.media-menu .source.spotify {
+  background-color: #199143;
+  color: #ffffff;
+}
+
+.media-menu .source.edge,
+.media-menu .source.windows-media {
+  background-color: #0078d4;
+  color: #ffffff;
+}
+
+/* Media Controls */
+.media-menu .btn {
+  min-width: 40px;
+  max-width: 40px;
+  min-height: 40px;
+  max-height: 40px;
+  margin: 10px 2px 0 2px;
+  font-family: 'Segoe Fluent Icons';
+  font-size: 14px;
+  font-weight: 400;
+  border-radius: 20px;
+}
+
+.media-menu .btn.prev {
+  margin-left: 10px;
+}
+
+.media-menu .btn:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: white;
+}
+
+.media-menu .btn.play {
+  font-size: 20px;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.media-menu .btn.disabled,
+.media-menu .btn.disabled:hover {
+  background-color: rgba(0, 0, 0, 0);
+  color: #4e525c;
+}
+
+.media-menu .playback-time {
+  min-width: 100px;
+  margin-top: 0;
+  font-family: 'Segoe UI';
+  font-size: 13px;
+  color: #7f849c;
+}
+
+.media-menu .progress-slider {
+  height: 20px;
+  margin: 0 4px 5px 4px;
+  border-radius: 3px;
+}
+
+.media-menu .progress-slider::groove {
+  height: 2px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.media-menu .progress-slider::groove:hover {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.media-menu .progress-slider::sub-page {
+  height: 4px;
+  border-radius: 3px;
+  background: var(--blue);
+}
+
+/* ==========================================================================
+   WEATHER WIDGET & CARDS
+   ========================================================================== */
+.weather-widget .icon {
+  font-size: 14px;
+  color: var(--yellow);
+}
+
+.weather-card {
+  background-color: var(--crust);
+}
+
+.weather-card-today .label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.weather-card-today .label.location {
+  font-size: 32px;
+  font-weight: 600;
+}
+
+.weather-card-today .label.alert {
+  padding: 5px 0;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid rgba(247, 209, 42, 0.1);
+  background-color: rgba(247, 175, 42, 0.05);
+  color: rgba(196, 181, 162, 0.85);
+}
+
+.weather-card-day {
+  border-radius: 6px;
+  background-color: var(--crust);
+}
+
+.weather-card-day .label {
+  font-size: 13px;
+}
+
+.weather-card-day.active,
+.weather-card-day:hover {
+  border: 1px solid rgba(50, 50, 75, 1);
+  background-color: rgba(40, 40, 60, 0.6);
+}
+
+.weather-card .hourly-container {
+  min-height: 150px;
+  border: none;
+  background-color: rgba(40, 40, 60, 0);
+}
+
+.weather-card .hourly-data {
+  font-size: 11px;
+  font-weight: bold;
+  background-color: #fae93f;
+}
+
+/* ==========================================================================
+   POWER MENU WIDGET & POPUP
+   ========================================================================== */
+.power-menu-widget .label {
+  font-size: 15px;
+  color: var(--red);
+}
+
+.power-menu-popup {
+  background-color: transparent;
+}
+
+.power-menu-popup .button {
+  width: 180px;
+  height: 230px;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  border: 4px solid rgba(58, 83, 80, 0);
+  background-color: var(--crust);
+  color: var(--teal);
+}
+
+.power-menu-popup .button.hover {
+  border: 4px solid #94e2d5;
+}
+
+.power-menu-popup .button.cancel.hover {
+  border: 4px solid #e29494;
+}
+
+.power-menu-popup .button .label {
+  margin-bottom: 8px;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--teal);
+}
+
+.power-menu-popup .button .icon {
+  padding-top: 32px;
+  font-size: 64px;
+  color: var(--teal);
+}
+
+.power-menu-popup .button.cancel .icon,
+.power-menu-popup .button.cancel .label {
+  color: var(--red);
+}
+
+/* ==========================================================================
+   TOOLTIPS & CONTEXT MENUS
+   ========================================================================== */
+.tooltip {
+  margin-top: 4px;
+  padding: 4px 8px 5px 8px;
+  font-family: 'Segoe UI';
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 4px;
+  border: 1px solid var(--surface0);
+  background-color: var(--base);
+  color: var(--text);
+}
+
+.progress-circle {
+  padding-right: 4px;
+}
+
+/* Global Context Menu */
+.context-menu,
+.context-menu .menu-checkbox {
+  padding: 4px 0;
+  font-family: 'Segoe UI';
+  font-size: 12px;
+  border: none;
+  background-color: #202020;
+  color: #ffffff;
+}
+
+.context-menu::right-arrow {
+  width: 8px;
+  height: 8px;
+  padding-right: 24px;
+}
+
+.context-menu::item,
+.context-menu .menu-checkbox {
+  min-width: 100px;
+  margin: 2px 6px;
+  padding: 6px 12px;
+  border-radius: 4px;
+  background-color: transparent;
+}
+
+.context-menu::item:selected,
+.context-menu .menu-checkbox:hover {
+  background-color: #313131;
+  color: #ffffff;
+}
+
+.context-menu::separator {
+  height: 1px;
+  margin: 4px 8px;
+  background-color: #404040;
+}
+
+.context-menu::item:disabled {
+  background-color: transparent;
+  color: #666666;
+}
+
+.context-menu .menu-checkbox .checkbox {
+  margin: 0;
+  padding: 8px 16px;
+  font-family: 'Segoe UI';
+  font-size: 12px;
+  border: none;
+  color: #ffffff;
+}
+
+.context-menu .submenu::item:disabled {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.context-menu .menu-checkbox .checkbox:unchecked {
+  color: #999;
+}
+
+.context-menu .menu-checkbox .checkbox::indicator {
+  width: 12px;
+  height: 12px;
+  margin-left: 0;
+  margin-right: 8px;
+}
+
+.context-menu .menu-checkbox .checkbox::indicator:unchecked {
+  border-radius: 2px;
+  background: #444444;
+}
+
+.context-menu .menu-checkbox .checkbox::indicator:checked {
+  border-radius: 2px;
+  background: #007acc;
+}
+
+.context-menu .menu-checkbox .checkbox:focus {
+  outline: none;
+}
