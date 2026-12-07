@@ -3,8 +3,8 @@ $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 
 if (-not $IsAdmin) {
     Write-Warning "Requesting Administrator privileges via UAC for symlink creation..."
-
-    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"" -Verb RunAs -Wait
+    $CurrentShell = (Get-Process -Id $PID).Path
+    Start-Process -FilePath $CurrentShell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"" -Verb RunAs -Wait
     exit 0
 }
 
@@ -15,10 +15,10 @@ Start-Transcript -Path $LogFile -Append | Out-Null
 try {
     $ErrorActionPreference = 'Stop'
 
-    # Print path to verify env:USERPROFILE hasn't shifted to the 'Administrator' profile
     $SyncDir = Join-Path $env:USERPROFILE "OneDrive\GameSaves"
     Write-Host "Target OneDrive: $SyncDir" -ForegroundColor Yellow
 
+    # Only include games whose saves live outside OneDrive Known Folder Move (Desktop/Documents/Pictures)
     $GameMappings = @(
         @{
             Name   = "Insaniquarium! Deluxe"
@@ -29,36 +29,54 @@ try {
 
     if (-not (Test-Path $SyncDir)) {
         Write-Host "Creating base GameSaves folder in OneDrive..."
-        New-Item -ItemType Directory -Path $SyncDir | Out-Null
+        New-Item -ItemType Directory -Path $SyncDir -Force | Out-Null
     }
 
     foreach ($Game in $GameMappings) {
         Write-Host "Processing: $($Game.Name)" -ForegroundColor Cyan
 
-        $Link =$Game.Link
-        $Target =$Game.Target
+        $Link   = $Game.Link
+        $Target = $Game.Target
 
+        # 1. Ensure the target folder in OneDrive is ready
         if (-not (Test-Path $Target)) {
             if (Test-Path $Link -PathType Container) {
-                Write-Host "  Moving existing save to OneDrive..."
-                Move-Item -Path $Link -Destination $Target -Force
+                $Item = Get-Item $Link -Force
+                if ($Item.LinkType -ne "Junction") {
+                    Write-Host "  Moving existing local save to OneDrive..."
+                    Move-Item -Path $Link -Destination $Target -Force
+                } else {
+                    New-Item -ItemType Directory -Path $Target -Force | Out-Null
+                }
             } else {
                 Write-Host "  Creating new folder in OneDrive..."
-                New-Item -ItemType Directory -Path $Target | Out-Null
+                New-Item -ItemType Directory -Path $Target -Force | Out-Null
             }
         }
 
-        if (-not (Test-Path $Link)) {
-            Write-Host "  Creating Junction: $Link -> $Target"
-            New-Item -ItemType Junction -Path $Link -Target $Target | Out-Null
-        } else {
+        # 2. Ensure the parent directory of $Link exists before creating the junction
+        $ParentLink = Split-Path -Path $Link -Parent
+        if (-not (Test-Path $ParentLink)) {
+            Write-Host "  Creating parent directory: $ParentLink"
+            New-Item -ItemType Directory -Path $ParentLink -Force | Out-Null
+        }
+
+        # 3. Handle existing $Link path (skip if already a junction, backup if it is a conflicting local folder)
+        if (Test-Path $Link) {
             $Item = Get-Item $Link -Force
             if ($Item.LinkType -eq "Junction") {
                 Write-Host "  Junction already exists. Skipping." -ForegroundColor DarkGray
+                continue
             } else {
-                Write-Host "  WARNING: $Link is not a junction. Check manually." -ForegroundColor Yellow
+                $BackupPath = "$Link.bak_$(Get-Date -Format 'yyyyMMddHHmmss')"
+                Write-Host "  Local folder conflicts with OneDrive save. Backing up to $BackupPath..." -ForegroundColor Yellow
+                Move-Item -Path $Link -Destination $BackupPath -Force
             }
         }
+
+        # 4. Create the junction
+        Write-Host "  Creating Junction: $Link -> $Target"
+        New-Item -ItemType Junction -Path $Link -Target $Target | Out-Null
     }
 
     Write-Host "`n[SUCCESS] All processes completed successfully." -ForegroundColor Green
