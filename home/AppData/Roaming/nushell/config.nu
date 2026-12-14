@@ -37,7 +37,6 @@ def ensure-init [
 
 # ── Execute Generators ─────────────────────────────────────────────
 ensure-init "zoxide" "zoxide.nu" {|| zoxide init nushell }
-ensure-init "mise" "mise.nu" {|| mise activate nu }
 ensure-init "starship" "starship.nu" {|| starship init nu }
 ensure-init "fzf" "fzf_integration.nu" {|| fzf --nushell }
 
@@ -46,6 +45,10 @@ ensure-init "fzf" "fzf_integration.nu" {|| fzf --nushell }
 # Config:  ~/.config/starship.toml  — use a Catppuccin Mocha theme
 #          to match the original Powerlevel10k look.
 # Init:    starship init nu | save -f ($nu.data-dir | path join "vendor/autoload/starship.nu")
+
+if (which mise | is-not-empty) {
+    mise activate nu | save -f ($nu.data-dir | path join "vendor/autoload/mise.nu")
+}
 
 # Transient prompt — after Enter, replace full prompt with just ❯
 $env.TRANSIENT_PROMPT_COMMAND = {|| starship module character }
