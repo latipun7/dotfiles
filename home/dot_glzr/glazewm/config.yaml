@@ -3,7 +3,8 @@ general:
   # script or launching another application.
   # Example: The below command launches Zebar.
   # startup_commands: ['shell-exec zebar']
-  startup_commands: []
+  startup_commands:
+    - 'shell-exec --hide-window node "%USERPROFILE%/.glzr/glazewm/scripts/scratchpad.mts" --daemon'
 
   # Commands to run just before the WM is shutdown.
   # Example: The below command kills Zebar.
@@ -11,7 +12,8 @@ general:
   shutdown_commands: []
 
   # Commands to run after the WM config is reloaded.
-  config_reload_commands: []
+  config_reload_commands:
+    - 'shell-exec --hide-window node "%USERPROFILE%/.glzr/glazewm/scripts/scratchpad.mts" --daemon'
 
   # Whether to automatically focus windows underneath the cursor.
   focus_follows_cursor: false
@@ -139,13 +141,11 @@ workspaces:
 window_rules:
   - commands: ['set-floating']
     match:
+      - window_process: { equals: 'Blip' }
       - window_process: { equals: 'CapCut' }
       - window_process: { equals: 'PDFLauncher' }
       - window_process: { equals: 'PowerToys.PowerRename' }
         window_class: { equals: 'WinUIDesktopWin32WindowClass' }
-      - window_process: { equals: 'msedge' }
-        window_class: { equals: 'Chrome_WidgetWin_1' }
-        window_title: { equals: 'Hermes' }
 
       # Operation Window
       - window_process: { equals: 'explorer' }
@@ -180,7 +180,7 @@ window_rules:
   - commands:
       ['set-floating', 'size --width 95% --height 90%', 'position --centered']
     match:
-      - window_process: { equals: 'Hermes' }
+      - window_process: { equals: 'Hermes Agent' }
       - window_process: { equals: 'GranblueFantasy' }
 
       # Discord scratchpad
@@ -206,11 +206,15 @@ window_rules:
 
       - window_process: { equals: 'zen' }
         window_class: { equals: 'MozillaWindowClass' }
-        window_title: { regex: '.*— Little Zen' }
+        window_title: { regex: '^Little Zen$' }
+
+      - window_process: { equals: 'zen' }
+        window_class: { equals: 'MozillaWindowClass' }
+        window_title: { regex: '.*— Little Zen$' }
 
   - commands: ['set-floating', 'size --width 450 --height 600']
     match:
-      - window_process: { equals: 'Hermes' }
+      - window_process: { equals: 'Hermes Agent' }
         window_title: { equals: 'Hermes HUD' }
 
   - commands: ['ignore']
@@ -260,6 +264,14 @@ window_rules:
           { regex: '^hermes-webui-(?:desktop-)?companion(?:-.*)?$' }
 
 binding_modes:
+  # Short-lived signals for the scratchpad IPC listener.
+  - { name: 'sp-hermes', keybindings: [] }
+  - { name: 'sp-chat', keybindings: [] }
+  - { name: 'sp-whatsapp', keybindings: [] }
+  - { name: 'sp-calendar', keybindings: [] }
+  - { name: 'sp-term', keybindings: [] }
+  - { name: 'sp-arch', keybindings: [] }
+
   # When enabled, the focused window can be resized via arrow keys or HJKL.
   - name: 'resize'
     keybindings:
@@ -407,47 +419,33 @@ keybindings:
   - commands: ['move --workspace 5', 'focus --workspace 5']
     bindings: ['alt+shift+5']
 
-  # Scratchpad key bindings - removed debug logging for production
+  # Emit one mode event, then reset even if the listener is offline.
   - commands:
-      [
-        'shell-exec --hide-window pwsh -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%/.glzr/glazewm/scripts/scratchpad.ps1" hermes',
-      ]
+      - 'wm-enable-binding-mode --name sp-hermes'
+      - 'wm-disable-binding-mode --name sp-hermes'
     bindings: ['alt+g']
 
   - commands:
-      [
-        'shell-exec --hide-window pwsh -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%/.glzr/glazewm/scripts/scratchpad.ps1" chat',
-      ]
+      - 'wm-enable-binding-mode --name sp-chat'
+      - 'wm-disable-binding-mode --name sp-chat'
     bindings: ['alt+c']
 
   - commands:
-      [
-        'shell-exec --hide-window pwsh -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%/.glzr/glazewm/scripts/scratchpad.ps1" whatsapp',
-      ]
+      - 'wm-enable-binding-mode --name sp-whatsapp'
+      - 'wm-disable-binding-mode --name sp-whatsapp'
     bindings: ['alt+w']
 
   - commands:
-      [
-        'shell-exec --hide-window pwsh -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%/.glzr/glazewm/scripts/scratchpad.ps1" calendar',
-      ]
+      - 'wm-enable-binding-mode --name sp-calendar'
+      - 'wm-disable-binding-mode --name sp-calendar'
     bindings: ['alt+n']
 
   - commands:
-      [
-        'shell-exec --hide-window pwsh -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%/.glzr/glazewm/scripts/scratchpad.ps1" term',
-      ]
+      - 'wm-enable-binding-mode --name sp-term'
+      - 'wm-disable-binding-mode --name sp-term'
     bindings: ['alt+shift+enter']
 
   - commands:
-      [
-        'shell-exec --hide-window pwsh -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%/.glzr/glazewm/scripts/scratchpad.ps1" arch',
-      ]
+      - 'wm-enable-binding-mode --name sp-arch'
+      - 'wm-disable-binding-mode --name sp-arch'
     bindings: ['alt+ctrl+enter']
-
-  # Debug versions (optional - for troubleshooting)
-  # Add `-Logging` flag at the end of commands
-  # - commands:
-  #     [
-  #       'shell-exec --hide-window pwsh -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%/.glzr/glazewm/scripts/scratchpad.ps1" arch -Logging',
-  #     ]
-  #   bindings: ["alt+ctrl+enter"]
