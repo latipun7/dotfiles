@@ -2,22 +2,27 @@
 type Definition = {
   process: string;
   launch: string[];
+  trackVisit?: boolean;
+  distribution?: string;
   title?: RegExp;
   exclude?: RegExp;
 };
 
-const terminal = (name: string, ...profile: string[]): Definition => ({
+const terminal = (name: string, distribution?: string): Definition => ({
   process: 'WindowsTerminal',
+  trackVisit: true,
+  distribution,
   title: new RegExp(`^scratch-${name}(?:$|\\s)`),
   launch: [
     'wt.exe',
     '-w',
     'new',
     'new-tab',
-    ...profile,
+    ...(distribution ? ['-p', distribution] : []),
     '--title',
     `scratch-${name}`,
     '--suppressApplicationTitle',
+    ...(distribution ? ['wsl.exe', '-d', distribution] : []),
   ],
 });
 
@@ -39,10 +44,26 @@ export const pads = {
   },
   calendar: { process: 'Notion Calendar', launch: ['explorer.exe', 'cron://'] },
   term: terminal('term'),
-  arch: terminal('arch', '-p', 'Arch'),
+  arch: terminal('arch-wsl', 'Arch'),
 } satisfies Record<string, Definition>;
 
 export type Pad = keyof typeof pads;
+
+export async function launchProblem(name: Pad, list: () => Promise<Buffer>) {
+  const def: Definition = pads[name];
+  if (!def.distribution) return;
+  try {
+    const bytes = await list();
+    const text = bytes.toString(bytes.includes(0) ? 'utf16le' : 'utf8');
+    const wanted = def.distribution.toLowerCase();
+    if (
+      !text.split(/\r?\n/).some((line) => line.trim().toLowerCase() === wanted)
+    )
+      return `WSL distribution ${def.distribution} is not registered.`;
+  } catch {
+    return 'WSL unavailable: check wsl.exe --list --quiet.';
+  }
+}
 
 export type Window = {
   id: string;
@@ -64,12 +85,13 @@ type Workspace = Container & {
   name: string;
   hasFocus: boolean;
   parentId: string;
+  id: string;
+  isDisplayed: boolean;
 };
 export type Snapshot = { workspaces: Workspace[] };
 
 // Never interpret a failed or incomplete query as an empty desktop.
-export function decide(name: Pad, data: Snapshot, knownId?: string) {
-  const def: Definition = pads[name];
+function inspect(data: Snapshot) {
   const active = data.workspaces.filter((ws) => ws.hasFocus === true);
   if (
     active.length !== 1 ||
@@ -78,8 +100,8 @@ export function decide(name: Pad, data: Snapshot, knownId?: string) {
   ) {
     throw Error('Invalid focused workspace');
   }
-  const destination = active[0].name;
-  const matches: { win: Window; workspace: string }[] = [];
+
+  const windows: { win: Window; workspace: string }[] = [];
   function visit(node: Window | Container, workspace: string) {
     if ('children' in node) {
       if (node.type === 'window' || !Array.isArray(node.children))
@@ -89,7 +111,6 @@ export function decide(name: Pad, data: Snapshot, knownId?: string) {
     }
     if (node.type !== 'window' || typeof node.processName !== 'string')
       throw Error('Invalid window');
-    if (node.processName.toLowerCase() !== def.process.toLowerCase()) return;
     if (
       typeof node.title !== 'string' ||
       typeof node.className !== 'string' ||
@@ -101,30 +122,45 @@ export function decide(name: Pad, data: Snapshot, knownId?: string) {
     ) {
       throw Error('Incomplete scratchpad window');
     }
-    if (
-      /^(#32770|Discord Updater)$/i.test(node.className) ||
-      /^(Open|Save As)$/i.test(node.title) ||
-      def.exclude?.test(node.title)
-    )
-      return;
-    if (
-      def.title &&
-      (node.className !== 'CASCADIA_HOSTING_WINDOW_CLASS' ||
-        (node.id !== knownId && !def.title.test(node.title)))
-    )
-      return;
-    matches.push({ win: node, workspace });
+    windows.push({ win: node, workspace });
   }
   for (const ws of data.workspaces) {
     if (
       ws.type !== 'workspace' ||
       typeof ws.name !== 'string' ||
+      !ws.id ||
+      typeof ws.id !== 'string' ||
+      typeof ws.isDisplayed !== 'boolean' ||
       typeof ws.hasFocus !== 'boolean'
     ) {
       throw Error('Invalid workspace');
     }
     visit(ws, ws.name);
   }
+  return { active: active[0], windows };
+}
+
+export function decide(name: Pad, data: Snapshot, knownId?: string) {
+  const def: Definition = pads[name];
+  const { active, windows } = inspect(data);
+  const destination = active.name;
+  const matches = windows.filter(({ win: node }) => {
+    if (node.processName.toLowerCase() !== def.process.toLowerCase())
+      return false;
+    if (
+      /^(#32770|Discord Updater)$/i.test(node.className) ||
+      /^(Open|Save As)$/i.test(node.title) ||
+      def.exclude?.test(node.title)
+    )
+      return false;
+    if (
+      def.title &&
+      (node.className !== 'CASCADIA_HOSTING_WINDOW_CLASS' ||
+        (node.id !== knownId && !def.title.test(node.title)))
+    )
+      return false;
+    return true;
+  });
   const target =
     matches.find((m) => m.win.id === knownId) ??
     matches.find((m) => m.win.hasFocus) ??
@@ -155,8 +191,128 @@ export function decide(name: Pad, data: Snapshot, knownId?: string) {
   const frame =
     minimized &&
     def.process === 'WindowsTerminal' &&
-    source?.parentId === active[0].parentId
+    source?.parentId === active.parentId
       ? { id, width: win.width, height: win.height, x: win.x, y: win.y }
       : undefined;
   return { action: 'show' as const, id, commands, frame };
+}
+// A visit belongs to one IPC session and one destination workspace.
+export class TerminalVisits {
+  private returns = new Map<string, { id: string; previous: string }>();
+  private visits = new Map<
+    Pad,
+    { workspace: string; id?: string; previous?: string }
+  >();
+
+  show(name: Pad, data: Snapshot, id?: string) {
+    const def: Definition = pads[name];
+    if (!def.trackVisit) return;
+    const { active, windows } = inspect(data);
+    const focused = windows.find(
+      (w) => w.workspace === active.name && w.win.hasFocus,
+    )?.win;
+    const parent = [...this.visits.values()].find(
+      (v) => v.workspace === active.id && v.id && v.id === focused?.id,
+    );
+    this.returns.delete(active.id);
+    for (const [workspace, pending] of this.returns)
+      if (pending.id === id) this.returns.delete(workspace);
+    this.visits.set(name, {
+      workspace: active.id,
+      id,
+      previous: parent ? parent.previous : focused?.id,
+    });
+  }
+
+  tracks(name: Pad, id: string) {
+    return this.visits.get(name)?.id === id;
+  }
+
+  get watching() {
+    return this.returns.size > 0 || [...this.visits.values()].some((v) => v.id);
+  }
+
+  managed(name: Pad, id: string) {
+    const visit = this.visits.get(name);
+    if (visit && !visit.id) visit.id = id;
+  }
+
+  leave(data: Snapshot) {
+    const { active, windows } = inspect(data);
+    const commands: string[] = [];
+    if (!active.isDisplayed) return commands;
+    for (const [name, visit] of this.visits) {
+      if (!visit.id) continue;
+      const source = data.workspaces.find((ws) => ws.id === visit.workspace);
+      const win = windows.find(
+        (w) => w.workspace === source?.name && w.win.id === visit.id,
+      )?.win;
+      if (!source || !win || win.state.type === 'minimized') {
+        this.visits.delete(name);
+        continue;
+      }
+      if (
+        source.hasFocus ||
+        source.isDisplayed !== false ||
+        win.hasFocus ||
+        win.activeDrag
+      )
+        continue;
+      if (decide(name, data, visit.id).id !== visit.id) continue;
+      commands.push(visit.id);
+    }
+    return commands;
+  }
+
+  minimized(id: string) {
+    for (const [name, visit] of this.visits) {
+      if (visit.id !== id) continue;
+      if (visit.previous)
+        this.returns.set(visit.workspace, { id, previous: visit.previous });
+      this.visits.delete(name);
+    }
+  }
+
+  // Consume once on return, never while the user is on another workspace.
+  resume(data: Snapshot) {
+    if (!this.returns.size) return;
+    const view = inspect(data);
+    for (const workspace of this.returns.keys())
+      if (!data.workspaces.some((ws) => ws.id === workspace))
+        this.returns.delete(workspace);
+    const { active } = view;
+    const pending = this.returns.get(active.id);
+    if (!pending || !active.isDisplayed) return;
+    this.returns.delete(active.id);
+    return this.restore(view, pending.id, pending.previous);
+  }
+
+  pending(name: Pad) {
+    return this.visits.has(name) && !this.visits.get(name)?.id;
+  }
+
+  hide(name: Pad, id: string, data: Snapshot) {
+    const visit = this.visits.get(name);
+    this.visits.delete(name);
+    if (visit?.id !== id || !visit.previous) return;
+    const view = inspect(data);
+    if (view.active.id !== visit.workspace || !view.active.isDisplayed) return;
+    return this.restore(view, id, visit.previous);
+  }
+
+  private restore(
+    { active, windows }: ReturnType<typeof inspect>,
+    id: string,
+    previous: string,
+  ) {
+    const local = windows
+      .filter((w) => w.workspace === active.name)
+      .map((w) => w.win);
+    if (!local.some((w) => w.id === id && w.state.type === 'minimized')) return;
+    // IPC does not distinguish a user selection from GlazeWM's fallback.
+    if (local.some((w) => w.hasFocus && w.id !== id)) return;
+    const target = local.find((w) => w.id === previous);
+    if (target && target.state.type !== 'minimized' && !target.activeDrag)
+      return `command focus --container-id ${target.id}`;
+  }
 }

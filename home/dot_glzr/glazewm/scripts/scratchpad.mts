@@ -1,9 +1,12 @@
-import { spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
+  TerminalVisits,
   decide,
+  launchProblem,
   pads,
   type Pad,
   type Snapshot,
@@ -12,7 +15,7 @@ import {
 
 const names = Object.keys(pads) as Pad[];
 const subscription =
-  'sub -e binding_modes_changed application_exiting window_managed';
+  'sub -e binding_modes_changed application_exiting window_managed focus_changed';
 const query = 'query workspaces';
 const mode = process.argv[2];
 if (!['--daemon', '--check', '--dry-run'].includes(mode)) {
@@ -37,6 +40,16 @@ async function lock() {
 const remembered = new Map<Pad, string>();
 const launching = new Map<Pad, number>();
 
+const run = promisify(execFile);
+async function listDistributions() {
+  const { stdout } = await run('wsl.exe', ['--list', '--quiet'], {
+    encoding: 'buffer',
+    windowsHide: true,
+    timeout: 2500,
+  });
+  return stdout;
+}
+
 async function launch(name: Pad) {
   if ((launching.get(name) ?? 0) > performance.now()) return;
   const [file, ...args] = pads[name].launch;
@@ -57,18 +70,34 @@ function remember(name: Pad, id: string) {
 type WmEvent = { eventType: string; newBindingModes?: { name: string }[] };
 type Request = <T>(message: string) => Promise<T>;
 
-async function toggle(name: Pad, send: Request) {
+async function toggle(
+  name: Pad,
+  send: Request,
+  visits: TerminalVisits,
+  current: () => boolean,
+  prepareArch: () => void,
+) {
   const start = performance.now();
-  const result = decide(
-    name,
-    await send<Snapshot>(query),
-    remembered.get(name),
-  );
+  const before = await send<Snapshot>(query);
+  const result = decide(name, before, remembered.get(name));
   if (result.id) remember(name, result.id);
   if (mode === '--daemon') {
-    if (result.action === 'launch') await launch(name);
+    if (result.action === 'launch') {
+      if ((launching.get(name) ?? 0) > performance.now()) return;
+      if (name === 'arch') return prepareArch();
+      await launch(name);
+      visits.show(name, before);
+      return;
+    }
     for (const command of result.commands) await send(command);
-    if (result.action === 'show') return result.frame;
+    if (result.action === 'show') {
+      visits.show(name, before, result.id);
+      return result.frame;
+    }
+    if (visits.tracks(name, result.id)) {
+      const command = visits.hide(name, result.id, await send<Snapshot>(query));
+      if (command && current()) await send(command);
+    }
   } else {
     console.log(
       name,
@@ -81,7 +110,12 @@ async function toggle(name: Pad, send: Request) {
 
 async function check(send: Request) {
   const data = await send<Snapshot>(query);
-  for (const name of names) console.log(name, decide(name, data).action);
+  for (const name of names) {
+    const { action } = decide(name, data);
+    const problem =
+      action === 'launch' && (await launchProblem(name, listDistributions));
+    console.log(name, problem ? `blocked: ${problem}` : action);
+  }
   const times: number[] = [];
   for (let i = 0; i < 50; i++) {
     const start = performance.now();
@@ -109,6 +143,9 @@ async function session() {
     | undefined;
   let subscriptionId: string | undefined;
   let queue = Promise.resolve();
+  const visits = new TerminalVisits();
+  let focusVersion = 0;
+  let checking = false;
   const pressed = new Map<Pad, number>();
   function disconnect() {
     pending?.reject(Error('GlazeWM disconnected'));
@@ -176,10 +213,63 @@ async function session() {
     }, delays[attempt]);
   }
 
+  // Collapse bursts, but recheck if focus changes during a snapshot.
+  function checkWorkspace() {
+    if (mode !== '--daemon' || checking) return;
+    checking = true;
+    queue = queue
+      .then(async () => {
+        checking = false;
+        if (!visits.watching) return;
+        const version = focusVersion;
+        const token = generation;
+        const snapshot = await send<Snapshot>(query);
+        if (version !== focusVersion) return;
+        const restore = visits.resume(snapshot);
+        if (restore && token === generation) await send(restore);
+        for (const id of visits.leave(snapshot)) {
+          if (version !== focusVersion) return;
+          await send(`command --id ${id} set-minimized`);
+          visits.minimized(id);
+        }
+      })
+      .catch(console.error);
+  }
+
+  // WSL startup can be slow. Never hold the IPC queue while probing it.
+  let archProbe: ReturnType<typeof launchProblem> | undefined;
+  function prepareArch(token: number) {
+    const version = focusVersion;
+    const current = () =>
+      token === generation &&
+      version === focusVersion &&
+      socket.readyState === WebSocket.OPEN;
+    archProbe ??= launchProblem('arch', listDistributions).finally(() => {
+      archProbe = undefined;
+    });
+    void archProbe.then((problem) => {
+      if (!current()) return;
+      if (problem) return console.warn(`arch blocked: ${problem}`);
+      queue = queue
+        .then(async () => {
+          if (!current()) return;
+          const before = await send<Snapshot>(query);
+          if (!current() || decide('arch', before, remembered.get('arch')).id)
+            return;
+          await launch('arch');
+          visits.show('arch', before);
+        })
+        .catch(console.error);
+    });
+  }
+
   function event(data: WmEvent) {
     if (data.eventType === 'application_exiting') {
       stopping = true;
       disconnect();
+    } else if (data.eventType === 'focus_changed') {
+      focusVersion++;
+      checkWorkspace();
     } else if (data.eventType === 'binding_modes_changed') {
       const name = names.find(
         (n) => data.newBindingModes?.[0]?.name === `sp-${n}`,
@@ -192,7 +282,13 @@ async function session() {
       const token = ++generation;
       queue = queue
         .then(async () => {
-          const current = await toggle(name, send);
+          const current = await toggle(
+            name,
+            send,
+            visits,
+            () => token === generation,
+            () => prepareArch(token),
+          );
           if (!current) return;
           const prior = unsettled.get(name);
           const frame =
@@ -212,13 +308,19 @@ async function session() {
     } else if (data.eventType === 'window_managed' && launching.size) {
       queue = queue
         .then(async () => {
+          // The duplicate-launch deadline is not a window discovery deadline.
           for (const [name, deadline] of launching)
-            if (performance.now() > deadline) launching.delete(name);
+            if (performance.now() > deadline && !visits.pending(name))
+              launching.delete(name);
           if (!launching.size) return;
           const snapshot = await send<Snapshot>(query);
           for (const name of launching.keys()) {
             const match = decide(name, snapshot);
-            if (match.id) remember(name, match.id);
+            if (match.id) {
+              remember(name, match.id);
+              visits.managed(name, match.id);
+              checkWorkspace();
+            }
           }
         })
         .catch(console.error);

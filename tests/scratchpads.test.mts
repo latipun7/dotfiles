@@ -1,0 +1,237 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  TerminalVisits,
+  launchProblem,
+  pads,
+  decide,
+  type Window,
+} from '../home/dot_glzr/glazewm/scripts/scratchpads.mts';
+
+function window(n: number, hasFocus = false, state = 'tiling'): Window {
+  return {
+    type: 'window',
+    id: `00000000-0000-0000-0000-00000000000${n}`,
+    processName: n < 3 ? 'WindowsTerminal' : 'Editor',
+    className: n < 3 ? 'CASCADIA_HOSTING_WINDOW_CLASS' : 'Main',
+    title: n === 1 ? 'scratch-term' : n === 2 ? 'scratch-arch-wsl' : 'Notes',
+    hasFocus,
+    state: { type: state },
+    x: 0,
+    y: 0,
+    width: 800,
+    height: 600,
+  };
+}
+test('never restore a legacy CMD fallback as Arch', () => {
+  const cmd = { ...window(2, false, 'minimized'), title: 'scratch-arch' };
+  assert.equal(decide('arch', desktop(cmd)).action, 'launch');
+});
+
+test('Arch requires a successful exact distribution match', async () => {
+  const list = async () => Buffer.from('ArchLinux\r\nUbuntu\r\n', 'utf16le');
+  assert.match((await launchProblem('arch', list)) ?? '', /not registered/);
+  const failed = async () => {
+    throw Error('timeout');
+  };
+  assert.match((await launchProblem('arch', failed)) ?? '', /unavailable/);
+  for (const encoding of ['utf16le', 'utf8'] as const) {
+    const ok = async () => Buffer.from('\uFEFFArch\r\nUbuntu\r\n', encoding);
+    assert.equal(await launchProblem('arch', ok), undefined);
+  }
+  assert.deepEqual(pads.arch.launch.slice(-3), ['wsl.exe', '-d', 'Arch']);
+  assert.equal(await launchProblem('term', failed), undefined);
+});
+
+const editor = window(3, true);
+const term = window(1, true, 'floating');
+const hidden = window(1, false, 'minimized');
+function desktop(...windows: Window[]) {
+  return {
+    workspaces: [
+      {
+        type: 'workspace',
+        id: 'first',
+        name: '1',
+        parentId: 'left',
+        hasFocus: true,
+        isDisplayed: true,
+        children: [{ type: 'split', children: windows }],
+      },
+    ],
+  };
+}
+
+test('manual hide restores the previous window when focus is vacant', () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  assert.equal(
+    visits.hide('term', term.id, desktop(window(3), hidden)),
+    `command focus --container-id ${editor.id}`,
+  );
+});
+function away(displayed = false) {
+  const source = desktop(term, window(3)).workspaces[0];
+  return {
+    workspaces: [
+      {
+        ...source,
+        hasFocus: false,
+        isDisplayed: displayed,
+        children: [
+          {
+            type: 'split',
+            children: [window(1, false, 'floating'), window(3)],
+          },
+        ],
+      },
+      { ...desktop(window(4, true)).workspaces[0], id: 'second', name: '2' },
+    ],
+  };
+}
+
+test('only minimize the tracked terminal when its workspace stops being displayed', () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  assert.deepEqual(visits.leave(away(true)), []);
+  assert.deepEqual(visits.leave(away()), [term.id]);
+  assert.equal(visits.tracks('term', term.id), true);
+  visits.minimized(term.id);
+  assert.deepEqual(visits.leave(away()), []);
+});
+
+test('return directly from Zen after auto-hide without summoning Nu again', () => {
+  const visits = new TerminalVisits();
+  const hermes = {
+    ...editor,
+    processName: 'Hermes Agent',
+    state: { type: 'floating' },
+  };
+  visits.show('term', desktop(hermes, hidden), term.id);
+  const zen = away();
+  assert.deepEqual(visits.leave(zen), [term.id]);
+  visits.minimized(term.id);
+  assert.equal(visits.watching, true);
+  assert.equal(visits.resume(zen), undefined);
+  const back = desktop(
+    { ...hermes, hasFocus: false },
+    { ...hidden, hasFocus: true },
+  );
+  assert.equal(
+    visits.resume(back),
+    `command focus --container-id ${hermes.id}`,
+  );
+  assert.equal(visits.resume(back), undefined);
+  assert.equal(visits.watching, false);
+});
+
+test('restore vacant focus only once and never override a new selection', () => {
+  for (const selected of [undefined, editor, window(4, true)]) {
+    const visits = new TerminalVisits();
+    visits.show('term', desktop(editor, hidden), term.id);
+    visits.minimized(term.id);
+    const back = desktop(hidden, selected ?? window(3));
+    if (selected && selected.id !== editor.id)
+      back.workspaces[0].children[0].children.push(window(3));
+    assert.equal(
+      visits.resume(back),
+      selected ? undefined : `command focus --container-id ${editor.id}`,
+    );
+    assert.equal(visits.resume(desktop(hidden, window(3))), undefined);
+  }
+});
+
+test('summoning the same terminal elsewhere cancels the old return', () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  visits.minimized(term.id);
+  visits.show('term', away(), term.id);
+  assert.equal(visits.resume(desktop(hidden, window(3))), undefined);
+});
+
+test('retain both visits on rejection and only retire acknowledged IDs', () => {
+  const visits = new TerminalVisits();
+  const arch = window(2, false, 'floating');
+  visits.show('term', desktop(editor, hidden), term.id);
+  visits.show('arch', desktop(term, arch), arch.id);
+  const snapshot = away();
+  snapshot.workspaces[0].children[0].children.push(arch);
+  assert.equal(visits.leave(snapshot).length, 2);
+  assert.equal(visits.leave(snapshot).length, 2);
+  visits.minimized(term.id);
+  assert.deepEqual(visits.leave(snapshot), [arch.id]);
+  assert.deepEqual(visits.leave(away(true)), []);
+});
+
+for (const [reason, after] of Object.entries({
+  'already restored': desktop(editor, hidden),
+  'user selected another app': desktop(window(3), window(4, true), hidden),
+  'previous app closed': desktop(hidden),
+  'previous app minimized': desktop(window(3, false, 'minimized'), hidden),
+  'workspace changed': away(),
+  'terminal still visible': desktop(window(3), term),
+})) {
+  test(`skip focus restoration: ${reason}`, () => {
+    const visits = new TerminalVisits();
+    visits.show('term', desktop(editor, hidden), term.id);
+    assert.equal(visits.hide('term', term.id, after), undefined);
+  });
+}
+
+test('a newly managed Arch session inherits the original editor through Nu', () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  visits.show('arch', desktop(window(3), term));
+  assert.equal(visits.pending('arch'), true);
+  const arch = window(2, false, 'minimized');
+  visits.managed('arch', arch.id);
+  assert.equal(
+    visits.hide('arch', arch.id, desktop(window(3), window(1), arch)),
+    `command focus --container-id ${editor.id}`,
+  );
+});
+
+test('same-workspace blur, other apps and a new connection do not auto-hide', () => {
+  const visits = new TerminalVisits();
+  visits.show('chat', desktop(editor), editor.id);
+  assert.equal(visits.watching, false);
+  visits.show('term', desktop(editor, hidden), term.id);
+  assert.deepEqual(
+    visits.leave(desktop(editor, window(1, false, 'floating'))),
+    [],
+  );
+  assert.deepEqual(new TerminalVisits().leave(away()), []);
+});
+
+test('a vanished terminal is not replaced by another matching title', () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  const snapshot = away();
+  snapshot.workspaces[0].children[0].children[0].id = window(5).id;
+  assert.deepEqual(visits.leave(snapshot), []);
+});
+
+test('move before focus and restore the same terminal after a title change', () => {
+  const snapshot = away();
+  snapshot.workspaces[0].children[0].children[0] = {
+    ...hidden,
+    title: 'Shell',
+  };
+  assert.deepEqual(decide('term', snapshot, term.id).commands, [
+    `command --id ${term.id} move --workspace 2`,
+    `command focus --container-id ${term.id}`,
+    `command --id ${term.id} toggle-minimized`,
+  ]);
+});
+
+test('reject incomplete snapshots before issuing a focus command', () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  assert.throws(() =>
+    visits.hide(
+      'term',
+      term.id,
+      desktop(hidden, { ...window(3), id: 'invalid' }),
+    ),
+  );
+});
