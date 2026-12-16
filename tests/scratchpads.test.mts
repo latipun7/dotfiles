@@ -11,6 +11,7 @@ import {
 function window(n: number, hasFocus = false, state = 'tiling'): Window {
   return {
     type: 'window',
+    displayState: 'shown',
     id: `00000000-0000-0000-0000-00000000000${n}`,
     processName: n < 3 ? 'WindowsTerminal' : 'Editor',
     className: n < 3 ? 'CASCADIA_HOSTING_WINDOW_CLASS' : 'Main',
@@ -191,7 +192,55 @@ test('a newly managed Arch session inherits the original editor through Nu', () 
   );
 });
 
-test('same-workspace blur, other apps and a new connection do not auto-hide', () => {
+test('blur hides the focused terminal without scheduling a focus return', () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  const selected = window(4, true, 'floating');
+  const after = desktop(selected, { ...term, hasFocus: false });
+  assert.deepEqual(visits.blur(after), []);
+  assert.deepEqual(visits.blur(desktop(term, window(3))), []);
+  assert.deepEqual(visits.blur(after), [{ id: term.id, target: selected.id }]);
+  visits.minimized(term.id, 'blur');
+  assert.equal(visits.watching, false);
+  assert.equal(visits.resume(desktop(window(3), hidden)), undefined);
+});
+
+test('ignore dialogs, terminal switches and ambiguous focus after launch', () => {
+  const visits = new TerminalVisits();
+  const arch = window(2, true, 'floating');
+  visits.show('arch', desktop(editor));
+  visits.managed('arch', arch.id);
+  const idle = { ...arch, hasFocus: false };
+  assert.deepEqual(visits.blur(desktop(editor, idle)), []);
+  visits.blur(desktop(arch));
+  for (const target of [
+    term,
+    { ...editor, className: '#32770' },
+    { ...editor, title: 'Save As' },
+    { ...editor, processName: 'WindowsTerminal' },
+    { ...editor, className: '' },
+    { ...editor, displayState: 'showing' },
+    { ...editor, activeDrag: {} },
+    window(3, true, 'minimized'),
+    window(3),
+  ])
+    assert.deepEqual(visits.blur(desktop(target, idle)), []);
+  assert.deepEqual(visits.blur(desktop(editor, window(4, true), idle)), []);
+  assert.deepEqual(
+    visits.blur(desktop(editor, { ...idle, activeDrag: {} })),
+    [],
+  );
+  assert.deepEqual(
+    visits.blur(desktop(editor, { ...idle, className: 'Dialog' })),
+    [],
+  );
+  assert.deepEqual(visits.blur(away(true)), []);
+  assert.deepEqual(visits.blur(desktop(editor, idle)), [
+    { id: arch.id, target: editor.id },
+  ]);
+});
+
+test('workspace leave ignores local blur, other apps and a new connection', () => {
   const visits = new TerminalVisits();
   visits.show('chat', desktop(editor), editor.id);
   assert.equal(visits.watching, false);

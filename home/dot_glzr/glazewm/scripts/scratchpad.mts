@@ -225,12 +225,28 @@ async function session() {
         const token = generation;
         const snapshot = await send<Snapshot>(query);
         if (version !== focusVersion) return;
+        const current = () => version === focusVersion && token === generation;
         const restore = visits.resume(snapshot);
         if (restore && token === generation) await send(restore);
         for (const id of visits.leave(snapshot)) {
           if (version !== focusVersion) return;
           await send(`command --id ${id} set-minimized`);
           visits.minimized(id);
+        }
+        if (restore || !current()) return;
+        // Confirm the same source and target before acting. A new focus event
+        // queues its own check, so never replay a stale blur after a shortcut.
+        const candidates = visits.blur(snapshot);
+        if (!candidates.length) return;
+        const latest = await send<Snapshot>(query);
+        if (!current()) return;
+        const confirmed = visits.blur(latest);
+        for (const { id, target } of candidates) {
+          if (!current()) return;
+          if (!confirmed.some((c) => c.id === id && c.target === target))
+            continue;
+          await send(`command --id ${id} set-minimized`);
+          visits.minimized(id, 'blur');
         }
       })
       .catch(console.error);
@@ -289,6 +305,7 @@ async function session() {
             () => token === generation,
             () => prepareArch(token),
           );
+          if (visits.watching) checkWorkspace();
           if (!current) return;
           const prior = unsettled.get(name);
           const frame =

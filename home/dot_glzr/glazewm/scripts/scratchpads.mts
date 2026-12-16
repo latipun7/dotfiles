@@ -3,6 +3,7 @@ type Definition = {
   process: string;
   launch: string[];
   trackVisit?: boolean;
+  hideOnBlur?: boolean;
   distribution?: string;
   title?: RegExp;
   exclude?: RegExp;
@@ -11,6 +12,7 @@ type Definition = {
 const terminal = (name: string, distribution?: string): Definition => ({
   process: 'WindowsTerminal',
   trackVisit: true,
+  hideOnBlur: true,
   distribution,
   title: new RegExp(`^scratch-${name}(?:$|\\s)`),
   launch: [
@@ -74,6 +76,7 @@ export type Window = {
   x: number;
   y: number;
   activeDrag?: unknown;
+  displayState?: string;
   processName: string;
   className: string;
   title: string;
@@ -201,7 +204,7 @@ export class TerminalVisits {
   private returns = new Map<string, { id: string; previous: string }>();
   private visits = new Map<
     Pad,
-    { workspace: string; id?: string; previous?: string }
+    { workspace: string; id?: string; previous?: string; armed?: boolean }
   >();
 
   show(name: Pad, data: Snapshot, id?: string) {
@@ -264,10 +267,64 @@ export class TerminalVisits {
     return commands;
   }
 
-  minimized(id: string) {
+  blur(data: Snapshot) {
+    const { active, windows } = inspect(data);
+    const candidates: { id: string; target: string }[] = [];
+    const focused = windows.filter(({ win }) => win.hasFocus);
+    if (
+      !active.isDisplayed ||
+      focused.length !== 1 ||
+      focused[0].workspace !== active.name
+    )
+      return candidates;
+    const target = focused[0].win;
+    // IPC has no owner HWND. Ignore ambiguous targets and terminal dialogs.
+    if (
+      target.displayState !== 'shown' ||
+      target.state.type === 'minimized' ||
+      target.activeDrag ||
+      !target.className.trim() ||
+      !target.processName.trim() ||
+      !target.title.trim() ||
+      /^(#32770|Dialog|Popup|tooltips_class32|SysShadow)$/i.test(
+        target.className,
+      ) ||
+      /^(Open|Save As|Hermes HUD)$/i.test(target.title)
+    )
+      return candidates;
+    for (const [name, visit] of this.visits) {
+      const def: Definition = pads[name];
+      if (!def.hideOnBlur || !visit.id || visit.workspace !== active.id)
+        continue;
+      const source = windows.find(
+        (w) => w.workspace === active.name && w.win.id === visit.id,
+      )?.win;
+      if (
+        !source ||
+        source.state.type !== 'floating' ||
+        source.displayState !== 'shown' ||
+        source.activeDrag
+      )
+        continue;
+      if (
+        source.processName.toLowerCase() !== def.process.toLowerCase() ||
+        source.className !== 'CASCADIA_HOSTING_WINDOW_CLASS'
+      )
+        continue;
+      if (source.hasFocus) visit.armed = true;
+      else if (
+        visit.armed &&
+        target.processName.toLowerCase() !== source.processName.toLowerCase()
+      )
+        candidates.push({ id: source.id, target: target.id });
+    }
+    return candidates;
+  }
+
+  minimized(id: string, reason: 'workspace' | 'blur' = 'workspace') {
     for (const [name, visit] of this.visits) {
       if (visit.id !== id) continue;
-      if (visit.previous)
+      if (reason === 'workspace' && visit.previous)
         this.returns.set(visit.workspace, { id, previous: visit.previous });
       this.visits.delete(name);
     }
