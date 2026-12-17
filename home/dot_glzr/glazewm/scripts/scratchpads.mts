@@ -4,6 +4,7 @@ type Definition = {
   launch: string[];
   trackVisit?: boolean;
   hideOnBlur?: boolean;
+  excludeFromSwitcher?: boolean;
   distribution?: string;
   title?: RegExp;
   exclude?: RegExp;
@@ -13,6 +14,7 @@ const terminal = (name: string, distribution?: string): Definition => ({
   process: 'WindowsTerminal',
   trackVisit: true,
   hideOnBlur: true,
+  excludeFromSwitcher: true,
   distribution,
   title: new RegExp(`^scratch-${name}(?:$|\\s)`),
   launch: [
@@ -76,6 +78,7 @@ export type Window = {
   x: number;
   y: number;
   activeDrag?: unknown;
+  handle?: number;
   displayState?: string;
   processName: string;
   className: string;
@@ -141,6 +144,51 @@ function inspect(data: Snapshot) {
     visit(ws, ws.name);
   }
   return { active: active[0], windows };
+}
+
+function isTerminalHost(win: Window) {
+  return (
+    win.className === 'CASCADIA_HOSTING_WINDOW_CLASS' &&
+    win.processName.toLowerCase() === 'windowsterminal'
+  );
+}
+
+function displayedHandle(data: Snapshot, workspace: string, win: Window) {
+  const { handle } = win;
+  if (!handle || handle < 0 || !Number.isSafeInteger(handle)) return;
+  if (data.workspaces.some((ws) => ws.name === workspace && ws.isDisplayed))
+    return handle;
+}
+
+// Normalize only this fresh IPC response. GlazeWM can stay in "showing"
+// after Windows has already uncloaked a minimized terminal.
+export function reconcileVisibility(
+  data: Snapshot,
+  isUncloaked: (handle: number, minimized: boolean) => boolean,
+) {
+  for (const { win, workspace } of inspect(data).windows) {
+    if (win.displayState !== 'showing' || !isTerminalHost(win)) continue;
+    const handle = displayedHandle(data, workspace, win);
+    if (handle && isUncloaked(handle, win.state.type === 'minimized'))
+      win.displayState = 'shown';
+  }
+}
+
+export function switcherTargets(data: Snapshot) {
+  const { windows } = inspect(data);
+  const handles: number[] = [];
+  for (const def of Object.values(pads) as Definition[]) {
+    if (!def.excludeFromSwitcher || !def.title) continue;
+    const matches = windows.filter(
+      ({ win }) => isTerminalHost(win) && def.title?.test(win.title),
+    );
+    if (matches.length !== 1) continue;
+    const { win, workspace } = matches[0];
+    if (win.displayState !== 'shown') continue;
+    const handle = displayedHandle(data, workspace, win);
+    if (handle) handles.push(handle);
+  }
+  return handles;
 }
 
 export function decide(name: Pad, data: Snapshot, knownId?: string) {
@@ -225,6 +273,32 @@ export class TerminalVisits {
       id,
       previous: parent ? parent.previous : focused?.id,
     });
+  }
+
+  // Windows can restore a minimized pad without a shortcut (Alt+Tab or taskbar).
+  reactivate(data: Snapshot, known: ReadonlyMap<Pad, string>) {
+    const { active, windows } = inspect(data);
+    if (!active.isDisplayed) return;
+    const focused = windows.filter(({ win }) => win.hasFocus);
+    if (focused.length !== 1 || focused[0].workspace !== active.name) return;
+    const { win } = focused[0];
+    if (
+      win.state.type !== 'floating' ||
+      win.displayState !== 'shown' ||
+      win.activeDrag ||
+      win.className !== 'CASCADIA_HOSTING_WINDOW_CLASS'
+    )
+      return;
+    for (const name of Object.keys(pads) as Pad[]) {
+      const def: Definition = pads[name];
+      if (!def.trackVisit || this.visits.has(name)) continue;
+      const id = known.get(name);
+      if (id && id !== win.id && windows.some((w) => w.win.id === id)) continue;
+      if (decide(name, data, id).id !== win.id) continue;
+      this.returns.delete(active.id);
+      this.visits.set(name, { workspace: active.id, id: win.id });
+      return { name, id: win.id };
+    }
   }
 
   tracks(name: Pad, id: string) {

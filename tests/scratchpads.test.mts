@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   TerminalVisits,
+  switcherTargets,
+  reconcileVisibility,
   launchProblem,
   pads,
   decide,
@@ -203,6 +205,115 @@ test('blur hides the focused terminal without scheduling a focus return', () => 
   visits.minimized(term.id, 'blur');
   assert.equal(visits.watching, false);
   assert.equal(visits.resume(desktop(window(3), hidden)), undefined);
+});
+
+test('exclude only uniquely identified scratch terminals, never ordinary or legacy windows', () => {
+  const nu = { ...hidden, handle: 101 };
+  const ps = { ...term, handle: 102, id: window(5).id, title: 'PowerShell' };
+  const legacy = { ...window(2), handle: 103, title: 'scratch-arch' };
+  assert.deepEqual(switcherTargets(desktop(nu, ps, legacy, window(3))), [101]);
+  assert.deepEqual(
+    switcherTargets(desktop(nu, { ...ps, title: 'scratch-term' })),
+    [],
+  );
+  assert.deepEqual(
+    switcherTargets(desktop({ ...nu, className: '#32770' })),
+    [],
+  );
+  assert.deepEqual(
+    switcherTargets(desktop({ ...window(2), handle: 104 })),
+    [104],
+  );
+});
+
+test('let Windows uncloak scratchpads before excluding them from the switcher', () => {
+  for (const displayState of ['hidden', 'hiding', 'showing']) {
+    assert.deepEqual(
+      switcherTargets(desktop({ ...hidden, handle: 101, displayState })),
+      [],
+    );
+  }
+  const snapshot = away();
+  snapshot.workspaces[0].children[0].children[0].handle = 101;
+  assert.deepEqual(switcherTargets(snapshot), []);
+});
+
+test('an uncloaked terminal stuck showing stays excluded and hides on blur', () => {
+  const pending = { ...term, handle: 101, displayState: 'showing' };
+  const minimized = desktop({
+    ...pending,
+    hasFocus: false,
+    state: hidden.state,
+  });
+  reconcileVisibility(minimized, () => false);
+  assert.deepEqual(switcherTargets(minimized), []);
+  reconcileVisibility(minimized, () => true);
+  assert.deepEqual(switcherTargets(minimized), [101]);
+  const visits = new TerminalVisits();
+  const focused = desktop({ ...pending });
+  reconcileVisibility(focused, () => true);
+  assert.ok(visits.reactivate(focused, new Map()));
+  visits.blur(focused);
+  const next = desktop(editor, { ...pending, hasFocus: false });
+  reconcileVisibility(next, () => true);
+  assert.deepEqual(visits.blur(next), [{ id: term.id, target: editor.id }]);
+});
+
+test('never promote a hidden workspace, a hiding terminal or an unrelated app', () => {
+  const awaySnapshot = away();
+  const source = awaySnapshot.workspaces[0].children[0].children[0];
+  Object.assign(source, { handle: 101, displayState: 'showing' });
+  const unexpected = () => assert.fail('unexpected native lookup');
+  reconcileVisibility(awaySnapshot, unexpected);
+  assert.deepEqual(switcherTargets(awaySnapshot), []);
+  reconcileVisibility(
+    desktop(
+      { ...term, handle: 101, displayState: 'hiding' },
+      { ...editor, handle: 102, displayState: 'showing' },
+      { ...window(2), handle: -1, displayState: 'showing' },
+    ),
+    unexpected,
+  );
+});
+
+test('external restoration re-arms blur after a successful auto-hide', () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  visits.minimized(term.id, 'blur');
+  const restored = { ...term, title: 'Changed title' };
+  const known = new Map([['term' as const, term.id]]);
+  visits.reactivate(desktop(restored), known);
+  visits.blur(desktop(restored));
+  const after = desktop(editor, { ...restored, hasFocus: false });
+  assert.deepEqual(visits.blur(after), [{ id: term.id, target: editor.id }]);
+});
+
+test('only re-enroll an unambiguous visible terminal, preserving the active visit', () => {
+  const visits = new TerminalVisits();
+  const known = new Map([['term' as const, term.id]]);
+  for (const candidate of [
+    { ...hidden, hasFocus: true },
+    { ...term, displayState: 'hidden' },
+    { ...term, className: '#32770' },
+    { ...term, processName: 'Other' },
+  ])
+    assert.equal(visits.reactivate(desktop(candidate), known), undefined);
+  assert.equal(
+    visits.reactivate(desktop({ ...term, title: 'PowerShell' }), new Map()),
+    undefined,
+  );
+  assert.equal(visits.reactivate(desktop(term, editor), known), undefined);
+  assert.equal(visits.watching, false);
+  visits.show('term', desktop(editor, hidden), term.id);
+  visits.reactivate(desktop(term), known);
+  assert.equal(
+    visits.hide('term', term.id, desktop(window(3), hidden)),
+    `command focus --container-id ${editor.id}`,
+  );
+  assert.deepEqual(visits.reactivate(desktop(term), new Map()), {
+    name: 'term',
+    id: term.id,
+  });
 });
 
 test('ignore dialogs, terminal switches and ambiguous focus after launch', () => {

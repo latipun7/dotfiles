@@ -1,3 +1,4 @@
+import { createSwitcher } from './switcher.mts';
 import { promisify } from 'node:util';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -5,6 +6,8 @@ import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   TerminalVisits,
+  switcherTargets,
+  reconcileVisibility,
   decide,
   launchProblem,
   pads,
@@ -18,8 +21,14 @@ const subscription =
   'sub -e binding_modes_changed application_exiting window_managed focus_changed';
 const query = 'query workspaces';
 const mode = process.argv[2];
+if (mode === '--restore-switcher') {
+  console.log('Restored terminal windows:', createSwitcher().restoreAll());
+  process.exit(0);
+}
 if (!['--daemon', '--check', '--dry-run'].includes(mode)) {
-  console.error('Usage: node scratchpad.mts --check | --dry-run | --daemon');
+  console.error(
+    'Usage: node scratchpad.mts --check | --dry-run | --daemon | --restore-switcher',
+  );
   process.exit(2);
 }
 
@@ -67,7 +76,11 @@ function remember(name: Pad, id: string) {
   launching.delete(name);
 }
 
-type WmEvent = { eventType: string; newBindingModes?: { name: string }[] };
+type WmEvent = {
+  eventType: string;
+  focusedContainer?: { type: string; processName?: string };
+  newBindingModes?: { name: string }[];
+};
 type Request = <T>(message: string) => Promise<T>;
 
 async function toggle(
@@ -144,7 +157,14 @@ async function session() {
   let subscriptionId: string | undefined;
   let queue = Promise.resolve();
   const visits = new TerminalVisits();
+  let switcher: ReturnType<typeof createSwitcher> | undefined;
+  async function visibilitySnapshot() {
+    const data = await send<Snapshot>(query);
+    if (switcher) reconcileVisibility(data, switcher.isUncloaked);
+    return data;
+  }
   let focusVersion = 0;
+  let terminalFocused = false;
   let checking = false;
   const pressed = new Map<Pad, number>();
   function disconnect() {
@@ -220,12 +240,17 @@ async function session() {
     queue = queue
       .then(async () => {
         checking = false;
-        if (!visits.watching) return;
+        if (!switcher && !visits.watching && !terminalFocused) return;
         const version = focusVersion;
         const token = generation;
-        const snapshot = await send<Snapshot>(query);
+        const snapshot = await visibilitySnapshot();
         if (version !== focusVersion) return;
         const current = () => version === focusVersion && token === generation;
+        switcher?.sync(switcherTargets(snapshot));
+        if (terminalFocused) {
+          const restored = visits.reactivate(snapshot, remembered);
+          if (restored) remember(restored.name, restored.id);
+        }
         const restore = visits.resume(snapshot);
         if (restore && token === generation) await send(restore);
         for (const id of visits.leave(snapshot)) {
@@ -238,7 +263,7 @@ async function session() {
         // queues its own check, so never replay a stale blur after a shortcut.
         const candidates = visits.blur(snapshot);
         if (!candidates.length) return;
-        const latest = await send<Snapshot>(query);
+        const latest = await visibilitySnapshot();
         if (!current()) return;
         const confirmed = visits.blur(latest);
         for (const { id, target } of candidates) {
@@ -284,7 +309,16 @@ async function session() {
       stopping = true;
       disconnect();
     } else if (data.eventType === 'focus_changed') {
-      focusVersion++;
+      const version = ++focusVersion;
+      // GlazeWM may still report "showing" during focus_changed.
+      if (switcher)
+        setTimeout(() => {
+          if (focusVersion === version && socket.readyState === WebSocket.OPEN)
+            checkWorkspace();
+        }, 120);
+      terminalFocused =
+        data.focusedContainer?.type === 'window' &&
+        data.focusedContainer.processName?.toLowerCase() === 'windowsterminal';
       checkWorkspace();
     } else if (data.eventType === 'binding_modes_changed') {
       const name = names.find(
@@ -330,7 +364,8 @@ async function session() {
             if (performance.now() > deadline && !visits.pending(name))
               launching.delete(name);
           if (!launching.size) return;
-          const snapshot = await send<Snapshot>(query);
+          const snapshot = await visibilitySnapshot();
+          switcher?.sync(switcherTargets(snapshot));
           for (const name of launching.keys()) {
             const match = decide(name, snapshot);
             if (match.id) {
@@ -375,11 +410,24 @@ async function session() {
     if (!subscriptionId) throw Error('Missing subscription ID');
     retries = 0;
     if (mode === '--check') return await check(send);
+    if (mode === '--daemon' && process.platform === 'win32') {
+      try {
+        switcher = createSwitcher();
+        // A terminal may already own focus when the listener reconnects.
+        terminalFocused = true;
+        checkWorkspace();
+      } catch {
+        console.warn(
+          'Native switcher exclusion unavailable; keeping normal Windows behavior.',
+        );
+      }
+    }
     console.log('Scratchpad ready:', mode);
     await disconnected.promise;
   } finally {
     clearTimeout(timer);
     socket.close();
+    switcher?.release();
   }
 }
 
