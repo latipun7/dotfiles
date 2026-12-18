@@ -9,6 +9,8 @@ import {
   switcherTargets,
   reconcileVisibility,
   decide,
+  findPad,
+  hidePad,
   launchProblem,
   pads,
   type Pad,
@@ -102,20 +104,23 @@ async function toggle(
       visits.show(name, before);
       return;
     }
-    for (const command of result.commands) await send(command);
     if (result.action === 'show') {
+      for (const command of result.commands) await send(command);
       visits.show(name, before, result.id);
       return result.frame;
     }
-    if (visits.tracks(name, result.id)) {
-      const command = visits.hide(name, result.id, await send<Snapshot>(query));
-      if (command && current()) await send(command);
-    }
+    await hidePad(
+      result.id,
+      { name, snapshot: () => send<Snapshot>(query) },
+      visits,
+      send,
+      current,
+    );
   } else {
     console.log(
       name,
       result.action,
-      `${result.commands.length} commands`,
+      `${result.action === 'hide' ? 1 : result.commands.length} commands`,
       `${(performance.now() - start).toFixed(2)} ms`,
     );
   }
@@ -254,9 +259,13 @@ async function session() {
         const restore = visits.resume(snapshot);
         if (restore && token === generation) await send(restore);
         for (const id of visits.leave(snapshot)) {
-          if (version !== focusVersion) return;
-          await send(`command --id ${id} set-minimized`);
-          visits.minimized(id);
+          await hidePad(
+            id,
+            'workspace',
+            visits,
+            send,
+            () => version === focusVersion,
+          );
         }
         if (restore || !current()) return;
         // Confirm the same source and target before acting. A new focus event
@@ -270,8 +279,7 @@ async function session() {
           if (!current()) return;
           if (!confirmed.some((c) => c.id === id && c.target === target))
             continue;
-          await send(`command --id ${id} set-minimized`);
-          visits.minimized(id, 'blur');
+          await hidePad(id, 'blur', visits, send, current);
         }
       })
       .catch(console.error);
@@ -295,7 +303,7 @@ async function session() {
         .then(async () => {
           if (!current()) return;
           const before = await send<Snapshot>(query);
-          if (!current() || decide('arch', before, remembered.get('arch')).id)
+          if (!current() || findPad('arch', before, remembered.get('arch')))
             return;
           await launch('arch');
           visits.show('arch', before);
@@ -367,10 +375,10 @@ async function session() {
           const snapshot = await visibilitySnapshot();
           switcher?.sync(switcherTargets(snapshot));
           for (const name of launching.keys()) {
-            const match = decide(name, snapshot);
-            if (match.id) {
-              remember(name, match.id);
-              visits.managed(name, match.id);
+            const id = findPad(name, snapshot);
+            if (id) {
+              remember(name, id);
+              visits.managed(name, id);
               checkWorkspace();
             }
           }

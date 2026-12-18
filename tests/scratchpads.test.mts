@@ -6,6 +6,8 @@ import {
   reconcileVisibility,
   launchProblem,
   pads,
+  findPad,
+  hidePad,
   decide,
   type Window,
 } from '../home/dot_glzr/glazewm/scripts/scratchpads.mts';
@@ -64,6 +66,113 @@ function desktop(...windows: Window[]) {
     ],
   };
 }
+
+test('discovery and toggle prefer a known renamed host over a focused duplicate', () => {
+  const other = { ...window(2, true, 'floating'), title: term.title };
+  const data = desktop(other, { ...hidden, title: 'Shell' });
+  assert.equal(findPad('term', data, term.id), term.id);
+  assert.equal(decide('term', data, term.id).id, term.id);
+  assert.equal(
+    findPad('term', desktop({ ...term, className: '#32770' }), term.id),
+    undefined,
+  );
+});
+
+test('a rejected workspace hide is retryable; only success schedules a return', async () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  const sent: string[] = [];
+  const hide = () =>
+    hidePad(
+      term.id,
+      'workspace',
+      visits,
+      async (message) => {
+        sent.push(message);
+        if (sent.length === 1) throw Error('rejected');
+      },
+      () => true,
+    );
+  await assert.rejects(hide(), /rejected/);
+  assert.deepEqual(visits.leave(away()), [term.id]);
+  await hide();
+  assert.deepEqual(
+    sent,
+    Array(2).fill(`command --id ${term.id} set-minimized`),
+  );
+  assert.equal(
+    visits.resume(desktop(window(3), hidden)),
+    `command focus --container-id ${editor.id}`,
+  );
+});
+
+test('stale workspace hide keeps the visit without sending a command', async () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  await hidePad(
+    term.id,
+    'workspace',
+    visits,
+    async () => assert.fail('stale workspace request'),
+    () => false,
+  );
+  assert.deepEqual(visits.leave(away()), [term.id]);
+});
+
+test('manual hide confirms minimization before restoring vacant focus', async () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  const result = decide('term', desktop(term, window(3)), term.id);
+  if (result.action !== 'hide') throw Error('Expected a manual hide');
+  const sent: string[] = [];
+  await hidePad(
+    result.id,
+    {
+      name: 'term',
+      snapshot: async () => {
+        sent.push('query workspaces');
+        return desktop(window(3), hidden);
+      },
+    },
+    visits,
+    async (message) => sent.push(message),
+    () => true,
+  );
+  assert.deepEqual(sent, [
+    `command --id ${term.id} set-minimized`,
+    'query workspaces',
+    `command focus --container-id ${editor.id}`,
+  ]);
+  assert.equal(visits.watching, false);
+});
+
+test('a queued manual toggle still hides but a newer shortcut cancels focus restoration', async () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  const sent: string[] = [];
+  await hidePad(
+    term.id,
+    { name: 'term', snapshot: async () => desktop(window(3), hidden) },
+    visits,
+    async (message) => sent.push(message),
+    () => false,
+  );
+  assert.deepEqual(sent, [`command --id ${term.id} set-minimized`]);
+  assert.equal(visits.watching, false);
+});
+
+test('blur skips stale requests and never schedules a focus return', async () => {
+  const visits = new TerminalVisits();
+  visits.show('term', desktop(editor, hidden), term.id);
+  const sent: string[] = [];
+  const send = async (message: string) => sent.push(message);
+  await hidePad(term.id, 'blur', visits, send, () => false);
+  assert.deepEqual(sent, []);
+  assert.equal(visits.tracks('term', term.id), true);
+  await hidePad(term.id, 'blur', visits, send, () => true);
+  assert.deepEqual(sent, [`command --id ${term.id} set-minimized`]);
+  assert.equal(visits.watching, false);
+});
 
 test('manual hide restores the previous window when focus is vacant', () => {
   const visits = new TerminalVisits();

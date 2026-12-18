@@ -191,9 +191,12 @@ export function switcherTargets(data: Snapshot) {
   return handles;
 }
 
-export function decide(name: Pad, data: Snapshot, knownId?: string) {
+function matchPad(
+  name: Pad,
+  { active, windows }: ReturnType<typeof inspect>,
+  knownId?: string,
+) {
   const def: Definition = pads[name];
-  const { active, windows } = inspect(data);
   const destination = active.name;
   const matches = windows.filter(({ win: node }) => {
     if (node.processName.toLowerCase() !== def.process.toLowerCase())
@@ -212,11 +215,24 @@ export function decide(name: Pad, data: Snapshot, knownId?: string) {
       return false;
     return true;
   });
-  const target =
+  return (
     matches.find((m) => m.win.id === knownId) ??
     matches.find((m) => m.win.hasFocus) ??
     matches.find((m) => m.workspace === destination) ??
-    matches[0];
+    matches[0]
+  );
+}
+
+export function findPad(name: Pad, data: Snapshot, knownId?: string) {
+  return matchPad(name, inspect(data), knownId)?.win.id;
+}
+
+export function decide(name: Pad, data: Snapshot, knownId?: string) {
+  const view = inspect(data);
+  const target = matchPad(name, view, knownId);
+  const { active } = view;
+  const destination = active.name;
+  const def = pads[name];
   if (!target)
     return { action: 'launch' as const, id: undefined, commands: [] };
 
@@ -228,7 +244,6 @@ export function decide(name: Pad, data: Snapshot, knownId?: string) {
     return {
       action: 'hide' as const,
       id,
-      commands: [`${subject} set-minimized`],
     };
   }
   const commands = [];
@@ -247,6 +262,26 @@ export function decide(name: Pad, data: Snapshot, knownId?: string) {
       : undefined;
   return { action: 'show' as const, id, commands, frame };
 }
+
+export async function hidePad(
+  id: string,
+  reason:
+    'workspace' | 'blur' | { name: Pad; snapshot: () => Promise<Snapshot> },
+  visits: TerminalVisits,
+  send: (command: string) => Promise<unknown>,
+  current: () => boolean,
+) {
+  // Manual toggles stay ordered; only their focus return can expire.
+  if (typeof reason === 'string' && !current()) return;
+  await send(`command --id ${id} set-minimized`);
+  if (typeof reason === 'string') {
+    visits.minimized(id, reason);
+  } else if (visits.tracks(reason.name, id)) {
+    const restore = visits.hide(reason.name, id, await reason.snapshot());
+    if (restore && current()) await send(restore);
+  }
+}
+
 // A visit belongs to one IPC session and one destination workspace.
 export class TerminalVisits {
   private returns = new Map<string, { id: string; previous: string }>();
@@ -277,7 +312,8 @@ export class TerminalVisits {
 
   // Windows can restore a minimized pad without a shortcut (Alt+Tab or taskbar).
   reactivate(data: Snapshot, known: ReadonlyMap<Pad, string>) {
-    const { active, windows } = inspect(data);
+    const view = inspect(data);
+    const { active, windows } = view;
     if (!active.isDisplayed) return;
     const focused = windows.filter(({ win }) => win.hasFocus);
     if (focused.length !== 1 || focused[0].workspace !== active.name) return;
@@ -294,7 +330,7 @@ export class TerminalVisits {
       if (!def.trackVisit || this.visits.has(name)) continue;
       const id = known.get(name);
       if (id && id !== win.id && windows.some((w) => w.win.id === id)) continue;
-      if (decide(name, data, id).id !== win.id) continue;
+      if (matchPad(name, view, id)?.win.id !== win.id) continue;
       this.returns.delete(active.id);
       this.visits.set(name, { workspace: active.id, id: win.id });
       return { name, id: win.id };
@@ -315,7 +351,8 @@ export class TerminalVisits {
   }
 
   leave(data: Snapshot) {
-    const { active, windows } = inspect(data);
+    const view = inspect(data);
+    const { active, windows } = view;
     const commands: string[] = [];
     if (!active.isDisplayed) return commands;
     for (const [name, visit] of this.visits) {
@@ -335,7 +372,7 @@ export class TerminalVisits {
         win.activeDrag
       )
         continue;
-      if (decide(name, data, visit.id).id !== visit.id) continue;
+      if (matchPad(name, view, visit.id)?.win.id !== visit.id) continue;
       commands.push(visit.id);
     }
     return commands;
