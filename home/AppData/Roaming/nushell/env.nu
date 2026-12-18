@@ -63,6 +63,12 @@ if ($nu.os-info.name == "macos") and ("/opt/homebrew/bin/brew" | path exists) {
     }
 }
 
+# WinGet links (Windows)
+if ($nu.os-info.name == "windows") {
+    let winget_links = ($env.LOCALAPPDATA | path join "Microsoft" "WinGet" "Links")
+    if ($winget_links | path exists) { path add $winget_links }
+}
+
 # Local bin
 let local_bin = ($env.HOME | path join ".local" "bin")
 if ($local_bin | path exists) { path add $local_bin }
@@ -126,3 +132,8 @@ if (which bat | is-not-empty) {
 # ── Misc ──────────────────────────────────────────────────────────
 $env.LESS = "--RAW-CONTROL-CHARS --ignore-case"
 $env.FORCE_COLOR = "true"
+
+if ($nu.os-info.name == "windows") {
+  $env.YAZI_FILE_ONE = ($env.HOME | path join "scoop" "apps" "git" "current" "usr" "bin" "file.exe")
+}
+
