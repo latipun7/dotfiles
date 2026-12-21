@@ -223,6 +223,34 @@ function matchPad(
   );
 }
 
+// Native placement must never bypass a workspace move or resolve an ambiguous title.
+export function termPlacement(data: Snapshot, id: string) {
+  const { active, windows } = inspect(data);
+  const hosts = windows.filter(
+    ({ win }) => isTerminalHost(win) && pads.term.title?.test(win.title),
+  );
+  const focused = windows.filter(({ win }) => win.hasFocus);
+  if (hosts.length !== 1 || focused.length !== 1 || !active.isDisplayed) return;
+  const host = hosts[0];
+  const source = focused[0];
+  if (
+    host.win.id !== id ||
+    host.workspace !== active.name ||
+    source.workspace !== active.name ||
+    host.win.displayState !== 'shown' ||
+    source.win.displayState !== 'shown' ||
+    host.win.activeDrag ||
+    source.win.activeDrag ||
+    source.win.state.type === 'minimized' ||
+    !['minimized', 'floating'].includes(host.win.state.type)
+  )
+    return;
+  const handle = displayedHandle(data, active.name, host.win);
+  const owner = displayedHandle(data, active.name, source.win);
+  if (handle && owner)
+    return { handle, owner, minimized: host.win.state.type === 'minimized' };
+}
+
 export function findPad(name: Pad, data: Snapshot, knownId?: string) {
   return matchPad(name, inspect(data), knownId)?.win.id;
 }
@@ -270,10 +298,14 @@ export async function hidePad(
   visits: TerminalVisits,
   send: (command: string) => Promise<unknown>,
   current: () => boolean,
+  minimize?: () => Promise<boolean>,
 ) {
   // Manual toggles stay ordered; only their focus return can expire.
   if (typeof reason === 'string' && !current()) return;
-  await send(`command --id ${id} set-minimized`);
+  if (!(await minimize?.())) {
+    if (typeof reason === 'string' && !current()) return;
+    await send(`command --id ${id} set-minimized`);
+  }
   if (typeof reason === 'string') {
     visits.minimized(id, reason);
   } else if (visits.tracks(reason.name, id)) {

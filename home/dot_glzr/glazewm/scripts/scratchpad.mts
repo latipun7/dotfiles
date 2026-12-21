@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import {
   TerminalVisits,
   switcherTargets,
+  termPlacement,
   reconcileVisibility,
   decide,
   findPad,
@@ -91,9 +92,14 @@ async function toggle(
   visits: TerminalVisits,
   current: () => boolean,
   prepareArch: () => void,
+  focusStable: () => boolean,
+  switcher?: ReturnType<typeof createSwitcher>,
 ) {
   const start = performance.now();
   const before = await send<Snapshot>(query);
+  // After a workspace move GlazeWM can keep a visible host in "showing".
+  if (name === 'term' && switcher)
+    reconcileVisibility(before, switcher.isUncloaked);
   const result = decide(name, before, remembered.get(name));
   if (result.id) remember(name, result.id);
   if (mode === '--daemon') {
@@ -104,7 +110,23 @@ async function toggle(
       visits.show(name, before);
       return;
     }
+    const term =
+      name === 'term' && switcher
+        ? termPlacement(before, result.id)
+        : undefined;
     if (result.action === 'show') {
+      if (
+        switcher &&
+        term?.minimized &&
+        (await switcher.placeTerm(term.handle, term.owner, focusStable, () =>
+          send(`command focus --container-id ${result.id}`),
+        ))
+      ) {
+        visits.show(name, before, result.id);
+        // The native path preserves rcNormalPosition. Only IPC toggle needs
+        // delayed frame correction, which would reintroduce visible resizing.
+        return;
+      }
       for (const command of result.commands) await send(command);
       visits.show(name, before, result.id);
       return result.frame;
@@ -115,6 +137,9 @@ async function toggle(
       visits,
       send,
       current,
+      switcher && term
+        ? () => switcher.placeTerm(term.handle, term.owner, focusStable)
+        : undefined,
     );
   } else {
     console.log(
@@ -279,7 +304,18 @@ async function session() {
           if (!current()) return;
           if (!confirmed.some((c) => c.id === id && c.target === target))
             continue;
-          await hidePad(id, 'blur', visits, send, current);
+          const term = termPlacement(latest, id);
+          const native = switcher;
+          await hidePad(
+            id,
+            'blur',
+            visits,
+            send,
+            current,
+            native && term
+              ? () => native.placeTerm(term.handle, term.owner, current)
+              : undefined,
+          );
         }
       })
       .catch(console.error);
@@ -340,12 +376,18 @@ async function session() {
       const token = ++generation;
       queue = queue
         .then(async () => {
+          // Serialize accepted manual toggles. A later key expires the return
+          // focus, not this operation. A real focus change invalidates placement.
+          const version = focusVersion;
           const current = await toggle(
             name,
             send,
             visits,
             () => token === generation,
             () => prepareArch(token),
+            () =>
+              version === focusVersion && socket.readyState === WebSocket.OPEN,
+            switcher,
           );
           if (visits.watching) checkWorkspace();
           if (!current) return;
