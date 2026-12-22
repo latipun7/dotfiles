@@ -23,6 +23,6 @@ if vim.g.neovide then
   vim.g.neovide_floating_blur_amount_y = 3.0
 
   -- Extras
-  vim.o.guifont = "Cascadia Code NF:h13"
+  vim.o.guifont = "CaskaydiaCove Nerd Font:h13"
   vim.g.neovide_cursor_vfx_mode = "railgun"
 end
